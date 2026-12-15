@@ -514,6 +514,92 @@
   }
   .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
+  /* PDF Ready Modal (iOS Safari / Android zero-delay share & download) */
+  .pdf-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.62);
+    backdrop-filter: blur(4px);
+    z-index: 70;
+    display: none;
+    align-items: flex-end;
+    justify-content: center;
+    padding: 12px;
+  }
+  .pdf-modal-backdrop.open { display: flex; }
+  @media (min-width: 600px) {
+    .pdf-modal-backdrop { align-items: center; }
+  }
+  .pdf-modal-card {
+    background: #fff;
+    width: 100%;
+    max-width: 440px;
+    border-radius: 18px;
+    padding: 16px;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+    max-height: 92vh;
+    overflow-y: auto;
+  }
+  .pdf-modal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+  }
+  .pdf-modal-title {
+    font-size: 16px;
+    font-weight: 800;
+    color: var(--navy);
+  }
+  .pdf-modal-thumb {
+    width: 100%;
+    max-height: 220px;
+    object-fit: contain;
+    background: #F1F5F9;
+    border: 1px solid var(--slate-200);
+    border-radius: 10px;
+    display: block;
+    margin-bottom: 10px;
+  }
+  .pdf-modal-fname {
+    font-size: 11.5px;
+    color: var(--slate-500);
+    word-break: break-all;
+    margin-bottom: 12px;
+    text-align: center;
+  }
+  .pdf-modal-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .pdf-modal-btn {
+    width: 100%;
+    padding: 13px 14px;
+    border-radius: 11px;
+    font-size: 14px;
+    font-weight: 700;
+    text-align: center;
+    text-decoration: none;
+    cursor: pointer;
+    border: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    font-family: inherit;
+  }
+  .pdf-modal-btn.share { background: var(--green); color: #fff; }
+  .pdf-modal-btn.open  { background: var(--blue); color: #fff; }
+  .pdf-modal-btn.dl    { background: var(--navy); color: #fff; }
+  .pdf-modal-tip {
+    margin-top: 10px;
+    font-size: 11.5px;
+    color: var(--slate-500);
+    text-align: center;
+    line-height: 1.4;
+  }
+
   /* ================= EXACT A4 SHEET (794 x 1123 px) ================= */
   #a4-sheet {
     width: 794px;
@@ -861,7 +947,7 @@
       margin: 0 !important;
       overflow: hidden !important;
     }
-    .app-header, .tabs-bar, .action-bar, #tab-form, #tab-history, #tab-settings, .toast {
+    .app-header, .tabs-bar, .action-bar, #tab-form, #tab-history, #tab-settings, .toast, #pdf-modal {
       display: none !important;
     }
     #tab-preview {
@@ -1144,6 +1230,23 @@
     <button type="button" class="btn-outline" id="btn-new-form" title="Geçmişe kaydet ve yeni boş form aç">
       <span>&#43;</span> <span class="hide-xs">Yeni Form</span>
     </button>
+  </div>
+</div>
+
+<div class="pdf-modal-backdrop" id="pdf-modal">
+  <div class="pdf-modal-card">
+    <div class="pdf-modal-head">
+      <div class="pdf-modal-title">&#9989; PDF Formunuz Hazır</div>
+      <button type="button" class="btn-mini" id="btn-modal-close">Kapat</button>
+    </div>
+    <img id="pdf-modal-thumb" class="pdf-modal-thumb" src="" alt="PDF Önizleme">
+    <div class="pdf-modal-fname" id="pdf-modal-fname"></div>
+    <div class="pdf-modal-actions">
+      <button type="button" class="pdf-modal-btn share" id="btn-modal-share">&#128228; WhatsApp ile Gönder / Paylaş</button>
+      <a class="pdf-modal-btn open" id="link-modal-open" href="#" target="_blank" rel="noopener">&#128196; PDF'i Ekranda Aç (iPhone Önerilen)</a>
+      <a class="pdf-modal-btn dl" id="link-modal-dl" href="#" download="servis-formu.pdf">&#11015; Cihaza İndir</a>
+    </div>
+    <div class="pdf-modal-tip">İpucu: iPhone'da Bionluk uygulamasının içindeyseniz linki Safari'de açın; "PDF'i Ekranda Aç" ile de sağ alttan paylaşabilirsiniz.</div>
   </div>
 </div>
 
@@ -1463,6 +1566,30 @@
   });
 
   /* -------- PDF Generation via Clean Offscreen Clone -------- */
+  let lastPdfState = null;
+
+  function loadScriptOnce(url) {
+    return new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = url;
+      s.onload = resolve;
+      s.onerror = reject;
+      document.head.appendChild(s);
+    });
+  }
+
+  async function ensurePdfLibs() {
+    if (!window.html2canvas) {
+      await loadScriptOnce('https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js').catch(() => {});
+    }
+    if (!window.jspdf) {
+      await loadScriptOnce('https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js').catch(() => {});
+    }
+    if (!window.html2canvas || !window.jspdf) {
+      throw new Error('NO_CDN');
+    }
+  }
+
   function sanitizeFilename(s) {
     return (s || 'Musteri')
       .replace(/ğ/g,'g').replace(/Ğ/g,'G')
@@ -1477,16 +1604,14 @@
 
   async function generatePDFBlob() {
     renderA4();
-    if (!window.html2canvas || !window.jspdf) {
-      throw new Error('NO_CDN');
-    }
+    await ensurePdfLibs();
     const orig = $('a4-sheet');
     const host = document.createElement('div');
-    host.style.cssText = 'position:fixed;left:-10000px;top:0;width:794px;height:1123px;background:#fff;z-index:-1;pointer-events:none;';
+    host.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;overflow:hidden;pointer-events:none;z-index:-1;';
     const clone = orig.cloneNode(true);
     clone.style.transform = 'none';
     clone.style.width = '794px';
-    clone.style.height = '1123px';
+    clone.style.height = '1122px';
     host.appendChild(clone);
     document.body.appendChild(host);
 
@@ -1494,16 +1619,16 @@
 
     try {
       const canvas = await window.html2canvas(clone, {
-        scale: 2.2,
+        scale: 2,
         width: 794,
-        height: 1123,
+        height: 1122,
         windowWidth: 794,
-        windowHeight: 1123,
+        windowHeight: 1122,
         backgroundColor: '#FFFFFF',
         useCORS: true,
         logging: false
       });
-      const imgData = canvas.toDataURL('image/jpeg', 0.96);
+      const imgData = canvas.toDataURL('image/jpeg', 0.94);
       const { jsPDF } = window.jspdf;
       const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
       pdf.addImage(imgData, 'JPEG', 0, 0, 210, 297);
@@ -1511,11 +1636,61 @@
       const no = $('in-no').value.trim() || '1001';
       const cname = sanitizeFilename($('in-name').value.trim());
       const filename = `Marmara-Tesisat-Servis-Formu-${no}-${cname}.pdf`;
-      return { pdf, blob: pdf.output('blob'), filename };
+      const blob = pdf.output('blob');
+      if (lastPdfState && lastPdfState.blobUrl) {
+        try { URL.revokeObjectURL(lastPdfState.blobUrl); } catch (e) {}
+      }
+      const blobUrl = URL.createObjectURL(blob);
+      lastPdfState = { pdf, blob, blobUrl, previewImg: imgData, filename };
+      return lastPdfState;
     } finally {
       document.body.removeChild(host);
     }
   }
+
+  function openPdfModal(state) {
+    $('pdf-modal-thumb').src = state.previewImg;
+    $('pdf-modal-fname').textContent = state.filename;
+    $('link-modal-open').href = state.blobUrl;
+    $('link-modal-dl').href = state.blobUrl;
+    $('link-modal-dl').setAttribute('download', state.filename);
+    $('pdf-modal').classList.add('open');
+  }
+
+  $('btn-modal-close').addEventListener('click', () => {
+    $('pdf-modal').classList.remove('open');
+  });
+  $('pdf-modal').addEventListener('click', (e) => {
+    if (e.target === $('pdf-modal')) $('pdf-modal').classList.remove('open');
+  });
+
+  // Zero-delay synchronous click handler so iOS Safari / Android preserves user gesture!
+  $('btn-modal-share').addEventListener('click', () => {
+    if (!lastPdfState) return;
+    const { blob, filename, pdf } = lastPdfState;
+    const file = new File([blob], filename, { type: 'application/pdf' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      navigator.share({
+        files: [file],
+        title: `Marmara Tesisat Servis Formu #${$('in-no').value || '1001'}`,
+        text: `Sayın ${$('in-name').value.trim() || 'Müşterimiz'}, Marmara Tesisat servis formunuz ektedir.`
+      }).catch((err) => {
+        if (err && err.name !== 'AbortError') {
+          $('link-modal-open').click();
+        }
+      });
+    } else if (navigator.share) {
+      navigator.share({
+        files: [file],
+        title: `Marmara Tesisat Servis Formu #${$('in-no').value || '1001'}`
+      }).catch(() => {
+        pdf.save(filename);
+      });
+    } else {
+      $('link-modal-dl').click();
+      showToast('PDF indirildi — WhatsApp sohbetinden paylaşabilirsiniz');
+    }
+  });
 
   function saveCurrentToHistory() {
     const no = $('in-no').value.trim() || '1001';
@@ -1543,40 +1718,26 @@
     }
   }
 
+  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
   $('btn-share-pdf').addEventListener('click', async () => {
     const btn = $('btn-share-pdf');
     const prev = btn.innerHTML;
     btn.disabled = true;
     btn.textContent = 'PDF hazırlanıyor...';
     try {
-      const { pdf, blob, filename } = await generatePDFBlob();
+      const state = await generatePDFBlob();
       saveCurrentToHistory();
-      const file = new File([blob], filename, { type: 'application/pdf' });
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        try {
-          await navigator.share({
-            files: [file],
-            title: `Marmara Tesisat Servis Formu #${$('in-no').value || '1001'}`,
-            text: `Sayın ${$('in-name').value.trim() || 'Müşterimiz'}, Marmara Tesisat servis formunuz ektedir.`
-          });
-          showToast('Form paylaşıldı ve geçmişe kaydedildi');
-        } catch (err) {
-          if (err.name !== 'AbortError') {
-            pdf.save(filename);
-            showToast('PDF indirildi — WhatsApp’tan dosya olarak gönderebilirsiniz');
-          }
-        }
-      } else {
-        pdf.save(filename);
-        showToast('PDF indirildi! WhatsApp sohbetinden sürükleyip atabilirsiniz');
-      }
+      openPdfModal(state);
     } catch (e) {
       if (e.message === 'NO_CDN') {
-        showToast('İnternet bağlantısı yok — Yazdır butonundan PDF olarak kaydedebilirsiniz');
+        showToast('İnternet bağlantısı yok — Yazdır butonundan PDF kaydedebilirsiniz');
         switchTab('preview');
         setTimeout(() => window.print(), 250);
       } else {
-        showToast('PDF oluşturulurken bir sorun çıktı, Yazdır ile kaydedebilirsiniz');
+        showToast('Yazdır penceresinden PDF olarak kaydedebilirsiniz');
+        switchTab('preview');
+        setTimeout(() => window.print(), 250);
       }
     } finally {
       btn.disabled = false;
@@ -1590,10 +1751,13 @@
     btn.disabled = true;
     btn.textContent = 'Hazırlanıyor...';
     try {
-      const { pdf, filename } = await generatePDFBlob();
+      const state = await generatePDFBlob();
       saveCurrentToHistory();
-      pdf.save(filename);
-      showToast('PDF indirildi ve geçmişe kaydedildi');
+      openPdfModal(state);
+      if (!isIOS) {
+        $('link-modal-dl').click();
+        showToast('PDF indirildi ve geçmişe kaydedildi');
+      }
     } catch (e) {
       switchTab('preview');
       setTimeout(() => window.print(), 250);
